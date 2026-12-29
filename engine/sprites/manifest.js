@@ -1,0 +1,26 @@
+// Список спрайтов проекта. Каждый id = файл sprites/<id>.js
+// Добавив новый спрайт, допишите его id сюда.
+Sprites.manifest([
+  'hero',
+  'crate',
+  'coin',
+  'orc',
+  'knight',
+  'gunner',
+  'goblin',
+  'elf',
+  'elfHunter',
+  'spearKnight',
+  'gate',
+  'gunPistol',
+  'gunSmg',
+  'gunRifle',
+  'gunShotgun',
+  'grenade',
+  'ammoLight',
+  'ammoRifle',
+  'ammoShell',
+  'medkit',
+  'barricade',
+  'stoneWall',
+]);

@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Sprite Lab</title>
+<style>
+  :root { --bg:#16171f; --panel:#1f2130; --line:#2e3146; --text:#e6e8f2; --dim:#8b90a8; --acc:#3e80e0; --warn:#f6c945; --err:#e0485c; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:13px/1.4 system-ui, sans-serif; }
+  #app { display:grid; grid-template-columns: 240px 1fr 320px; height:100vh; }
+  aside { background:var(--panel); border-right:1px solid var(--line); overflow:auto; padding:10px; }
+  aside.right { border-right:0; border-left:1px solid var(--line); display:flex; flex-direction:column; gap:8px; }
+  h3 { margin:14px 0 6px; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); }
+  h3:first-child { margin-top:0; }
+  .list button { display:block; width:100%; text-align:left; background:none; border:0; color:var(--text); padding:5px 8px; border-radius:5px; cursor:pointer; font:inherit; }
+  .list button:hover { background:#2a2d40; }
+  .list button.on { background:var(--acc); }
+  .list .sub { color:var(--dim); font-size:11px; margin-left:6px; }
+  label.row { display:flex; align-items:center; gap:6px; margin:4px 0; cursor:pointer; }
+  input[type=range] { width:100%; }
+  main { position:relative; display:flex; flex-direction:column; min-width:0; }
+  #view { flex:1; width:100%; min-height:0; display:block; }
+  #bar { display:flex; align-items:center; gap:10px; padding:8px 12px; border-top:1px solid var(--line); background:var(--panel); }
+  #bar button { background:#2a2d40; color:var(--text); border:1px solid var(--line); border-radius:5px; padding:4px 10px; cursor:pointer; font:inherit; }
+  #scrub { flex:1; }
+  #time { width:110px; color:var(--dim); font-variant-numeric:tabular-nums; }
+  textarea { width:100%; flex:1; min-height:200px; background:#121319; color:#d7dbea; border:1px solid var(--line); border-radius:6px; padding:8px; font:12px/1.4 ui-monospace, Consolas, monospace; resize:none; }
+  .btns { display:flex; gap:6px; }
+  .btns button { flex:1; background:var(--acc); color:#fff; border:0; border-radius:5px; padding:6px; cursor:pointer; font:inherit; }
+  .btns button.alt { background:#2a2d40; }
+  #msgs { max-height:220px; overflow:auto; font-size:12px; }
+  #msgs div { padding:3px 6px; border-left:3px solid var(--warn); margin:3px 0; background:#262838; }
+  #msgs div.err { border-color:var(--err); }
+  #msgs div.ok { border-color:#3fa76b; }
+  #drop { position:absolute; inset:0; background:rgba(62,128,224,.25); border:3px dashed var(--acc); display:none; align-items:center; justify-content:center; font-size:20px; pointer-events:none; }
+  .hint { color:var(--dim); font-size:11px; }
+  select { width:100%; background:#121319; color:var(--text); border:1px solid var(--line); border-radius:5px; padding:4px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <h3>Спрайты</h3>
+    <div class="list" id="sprites"></div>
+    <h3>Анимации</h3>
+    <div class="list" id="anims"></div>
+    <h3>Группы <span class="hint">(подсветка)</span></h3>
+    <div class="list" id="groups"></div>
+    <h3>Вид</h3>
+    <label class="row"><input type="checkbox" id="optGrid" checked> сетка 0.1 м</label>
+    <label class="row"><input type="checkbox" id="optPivots" checked> точки опоры</label>
+    <label class="row"><input type="checkbox" id="optHitbox"> хитбокс</label>
+    <label class="row"><input type="checkbox" id="optFlip"> отразить (flip)</label>
+    <label class="row"><input type="checkbox" id="optGame" checked> превью в масштабе игры</label>
+    <div>Зум <input type="range" id="zoom" min="100" max="900" value="420"></div>
+    <div>Скорость <input type="range" id="speed" min="0.05" max="2" step="0.05" value="1"></div>
+    <div>Фон
+      <select id="bg">
+        <option value="#2a2d3e">тёмный</option><option value="sky">небо</option>
+        <option value="paper">светлый</option><option value="green">трава</option>
+      </select>
+    </div>
+  </aside>
+
+  <main>
+    <canvas id="view"></canvas>
+    <div id="bar">
+      <button id="play">⏸</button>
+      <input type="range" id="scrub" min="0" max="1" step="0.001" value="0">
+      <span id="time"></span>
+    </div>
+    <div id="drop">Отпустите .js файл спрайта</div>
+  </main>
+
+  <aside class="right">
+    <h3>Проверка</h3>
+    <div id="msgs"></div>
+    <h3>Код спрайта</h3>
+    <div class="hint">Вставьте код от нейронки (Sprites.define({...})) или перетащите .js файл на холст. Спрайт с тем же id заменится.</div>
+    <textarea id="code" spellcheck="false" placeholder="Sprites.define({ id: 'new', ... })"></textarea>
+    <div class="btns">
+      <button id="apply">Применить (Ctrl+Enter)</button>
+      <button id="dump" class="alt">Показать текущий</button>
+    </div>
+  </aside>
+</div>
+
+<script src="engine/sprites.js"></script>
+<script>
+(async function () {
+  const $ = (s) => document.querySelector(s);
+  const cv = $('#view'), ctx = cv.getContext('2d');
+  const st = { id: null, inst: null, highlight: null, paused: false, extra: [] };
+
+  // ошибки синтаксиса в файлах спрайтов
+  addEventListener('error', (e) => { Sprites.errors.push({ id: (e.filename || '').split('/').pop(), message: e.message + ' (строка ' + e.lineno + ')' }); renderMsgs(); });
+
+  await Sprites.loadAll().catch((e) => Sprites.errors.push({ id: 'manifest', message: e.message }));
+
+  Sprites.onDefine((def) => {
+    if (!Sprites.list.includes(def.id) && !st.extra.includes(def.id)) st.extra.push(def.id);
+    if (st.id === def.id) select(def.id, st.inst && st.inst.animName); else renderLists();
+  });
+
+  function ids() { return Sprites.list.concat(st.extra).filter((id) => Sprites.has(id) || true); }
+
+  function select(id, anim) {
+    st.id = id;
+    st.inst = new Sprites.Instance(id);
+    const def = Sprites.get(id);
+    if (def) st.inst.play(anim && def.anims[anim] ? anim : def.defaultAnim, { blend: 0 });
+    st.highlight = null;
+    renderLists();
+    renderMsgs();
+  }
+
+  function btn(label, on, click, sub) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    if (sub) { const s = document.createElement('span'); s.className = 'sub'; s.textContent = sub; b.appendChild(s); }
+    if (on) b.className = 'on';
+    b.onclick = click;
+    return b;
+  }
+
+  function renderLists() {
+    const sl = $('#sprites'); sl.innerHTML = '';
+    for (const id of ids()) {
+      const d = Sprites.get(id);
+      sl.appendChild(btn(d ? (d.canonical ? '★ ' : '') + d.title : id + ' ✖', id === st.id, () => select(id), d ? id + (st.extra.includes(id) ? ' · вставлен' : '') : 'не загружен'));
+    }
+    const def = st.id && Sprites.get(st.id);
+    const al = $('#anims'); al.innerHTML = '';
+    const gl = $('#groups'); gl.innerHTML = '';
+    if (!def) return;
+    for (const name in def.anims) {
+      const a = def.anims[name];
+      al.appendChild(btn(name, st.inst.animName === name, () => { st.inst.play(name, { restart: true, blend: 0 }); renderLists(); },
+        a.len + 'с' + (a.loop ? ' · loop' : '') + (a.next ? ' → ' + a.next : '')));
+    }
+    for (const g of def.groupOrder) {
+      const depth = (function d(n) { return def.groups[n].parent ? 1 + d(def.groups[n].parent) : 0; })(g.name);
+      const count = def.parts.filter((p) => p.g === g.name).length;
+      gl.appendChild(btn('\u00a0\u00a0'.repeat(depth) + g.name, st.highlight === g.name,
+        () => { st.highlight = st.highlight === g.name ? null : g.name; renderLists(); }, count + ' бл.'));
+    }
+  }
+
+  function renderMsgs(extra) {
+    const box = $('#msgs'); box.innerHTML = '';
+    const add = (t, cls) => { const d = document.createElement('div'); d.textContent = t; if (cls) d.className = cls; box.appendChild(d); };
+    for (const e of Sprites.errors) add((e.id ? e.id + ': ' : '') + e.message, 'err');
+    if (extra) add(extra.text, extra.cls);
+    const def = st.id && Sprites.get(st.id);
+    if (def) {
+      const stat = def.parts.length + ' блоков · ' + def.groupOrder.length + ' групп · ' + Object.keys(def.anims).length + ' анимаций · ' + def.size.join('×') + ' м';
+      add(stat, 'ok');
+      if (!def.warnings.length) add('замечаний нет', 'ok');
+      for (const w of def.warnings) add(w);
+    }
+  }
+
+  // ---------- код ----------
+  function runCode(code) {
+    const before = Sprites.errors.length;
+    try {
+      new Function('Sprites', code)(Sprites);
+      if (Sprites.errors.length === before) renderMsgs({ text: 'код выполнен', cls: 'ok' });
+      else renderMsgs();
+      // выбрать последний определённый спрайт
+      const m = code.match(/id\s*:\s*['"]([^'"]+)['"]/);
+      if (m && Sprites.has(m[1])) select(m[1]);
+    } catch (e) {
+      renderMsgs({ text: 'Ошибка: ' + e.message, cls: 'err' });
+    }
+  }
+  $('#apply').onclick = () => runCode($('#code').value);
+  $('#code').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runCode($('#code').value); } });
+  $('#dump').onclick = () => {
+    const def = st.id && Sprites.get(st.id);
+    if (def) $('#code').value = 'Sprites.define(' + JSON.stringify(def.source, null, 2) + ');\n';
+  };
+
+  // drag & drop файлов
+  const drop = $('#drop');
+  addEventListener('dragover', (e) => { e.preventDefault(); drop.style.display = 'flex'; });
+  addEventListener('dragleave', (e) => { if (!e.relatedTarget) drop.style.display = 'none'; });
+  addEventListener('drop', async (e) => {
+    e.preventDefault(); drop.style.display = 'none';
+    for (const f of e.dataTransfer.files) { const t = await f.text(); $('#code').value = t; runCode(t); }
+  });
+
+  // ---------- управление ----------
+  $('#play').onclick = () => { st.paused = !st.paused; $('#play').textContent = st.paused ? '▶' : '⏸'; };
+  $('#scrub').addEventListener('input', () => {
+    st.paused = true; $('#play').textContent = '▶';
+    const a = st.inst && st.inst.anim;
+    if (a) { st.inst.time = +$('#scrub').value * a.len; st.inst.finished = false; st.inst.blendFrom = null; }
+  });
+  addEventListener('keydown', (e) => { if (e.code === 'Space' && e.target.tagName !== 'TEXTAREA') { e.preventDefault(); $('#play').click(); } });
+
+  // ---------- отрисовка ----------
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    const dpr = devicePixelRatio || 1;
+    const W = Math.round(cv.clientWidth * dpr), H = Math.round(cv.clientHeight * dpr);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = Sprites.color($('#bg').value);
+    ctx.fillRect(0, 0, W, H);
+
+    const inst = st.inst, def = inst && inst.def;
+    if (def) {
+      if (!st.paused) {
+        inst.speed = +$('#speed').value;
+        inst.update(dt);
+        if (!inst.anim || !inst.anim.loop) { /* не зацикленные — перезапуск через паузу */
+          if (inst.finished) { inst._hold = (inst._hold || 0) + dt; if (inst._hold > 0.6) { inst._hold = 0; inst.play(inst.animName, { restart: true, blend: 0 }); } }
+        }
+        $('#scrub').value = inst.phase;
+      }
+      const a = inst.anim;
+      $('#time').textContent = a ? (inst.phase * a.len).toFixed(2) + ' / ' + a.len.toFixed(2) + ' с' : '';
+
+      const zoom = +$('#zoom').value * dpr;
+      const [sw, sh] = def.size;
+      const cx = W / 2, cy = H / 2 - (($('#optGame').checked) ? 50 * dpr : 0);
+      const f = $('#optFlip').checked ? -1 : 1;
+      const base = [zoom * f, 0, 0, zoom, cx, cy];
+
+      // рамка и сетка
+      const x0 = cx - sw / 2 * zoom, y0 = cy - sh / 2 * zoom;
+      ctx.fillStyle = 'rgba(255,255,255,.04)';
+      ctx.fillRect(x0, y0, sw * zoom, sh * zoom);
+      if ($('#optGrid').checked) {
+        ctx.lineWidth = 1;
+        for (let i = 0; i <= Math.round(sw * 10); i++) {
+          ctx.strokeStyle = i % 5 ? 'rgba(127,127,127,.15)' : 'rgba(127,127,127,.35)';
+          ctx.beginPath(); ctx.moveTo(x0 + i * zoom / 10, y0); ctx.lineTo(x0 + i * zoom / 10, y0 + sh * zoom); ctx.stroke();
+        }
+        for (let i = 0; i <= Math.round(sh * 10); i++) {
+          ctx.strokeStyle = i % 5 ? 'rgba(127,127,127,.15)' : 'rgba(127,127,127,.35)';
+          ctx.beginPath(); ctx.moveTo(x0, y0 + i * zoom / 10); ctx.lineTo(x0 + sw * zoom, y0 + i * zoom / 10); ctx.stroke();
+        }
+      }
+      ctx.strokeStyle = 'rgba(127,127,127,.7)'; ctx.lineWidth = 1.5;
+      ctx.strokeRect(x0, y0, sw * zoom, sh * zoom);
+
+      const M = inst.draw(ctx, base, { highlight: st.highlight });
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1;
+
+      if ($('#optHitbox').checked) {
+        const [hx, hy, hw, hh] = def.hitbox;
+        const p = Sprites.Mat.apply(base, hx - hw / 2, hy - hh / 2), q = Sprites.Mat.apply(base, hx + hw / 2, hy + hh / 2);
+        ctx.strokeStyle = '#21d07a'; ctx.setLineDash([6, 4]); ctx.lineWidth = 2;
+        ctx.strokeRect(Math.min(p[0], q[0]), p[1], Math.abs(q[0] - p[0]), q[1] - p[1]);
+        ctx.setLineDash([]);
+      }
+      if ($('#optPivots').checked && M) {
+        for (const g of def.groupOrder) {
+          const [px, py] = Sprites.Mat.apply(M[g.name], g.pivot[0], g.pivot[1]);
+          const hl = st.highlight === g.name;
+          ctx.fillStyle = hl ? '#ff2bd6' : g.name === 'root' ? '#21d07a' : '#ffffff';
+          ctx.strokeStyle = '#000';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.arc(px, py, (hl ? 6 : 4) * dpr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          if (hl || st.highlight === null) {
+            ctx.font = 11 * dpr + 'px system-ui'; ctx.fillStyle = 'rgba(255,255,255,.8)';
+            ctx.fillText(g.name, px + 7 * dpr, py - 5 * dpr);
+          }
+        }
+      }
+
+      // превью в масштабе игры (64 px/м) на «полу»
+      if ($('#optGame').checked) {
+        const k = 64 * dpr, gy = H - 30 * dpr;
+        ctx.fillStyle = Sprites.color('green');
+        ctx.fillRect(0, gy, W, H - gy);
+        const xs = [W / 2 - 2 * k, W / 2 - 0.7 * k, W / 2 + 0.7 * k, W / 2 + 2 * k];
+        xs.forEach((x, i) => {
+          const fl = i % 2 ? -1 : 1, s = i < 2 ? 1 : 0.5;
+          // нижняя грань хитбокса на полу
+          const by = gy - (def.hitbox[1] + def.hitbox[3] / 2) * k * s;
+          inst.draw(ctx, [k * s * fl, 0, 0, k * s, x, by]);
+        });
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.font = 11 * dpr + 'px system-ui'; ctx.fillStyle = 'rgba(0,0,0,.5)';
+        ctx.fillText('масштаб игры: 64 px/м  ·  ×1 и ×0.5', 10 * dpr, gy + 18 * dpr);
+      }
+    } else {
+      ctx.fillStyle = '#8b90a8'; ctx.font = 14 * dpr + 'px system-ui';
+      ctx.fillText(st.id ? 'спрайт "' + st.id + '" не загружен' : 'выберите спрайт', 20 * dpr, 30 * dpr);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  const first = ids().find((id) => Sprites.has(id));
+  if (first) select(first); else { renderLists(); renderMsgs(); }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Engine — демо</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<script src="../../lib/matter.min.js"></script>
+<script src="../../engine/sprites.js"></script>
+<script src="../../engine/engine.js"></script>
+<script>
+(async function () {
+  Sprites.basePath = "../../sprites/";
+  await Sprites.load(["hero", "crate", "coin"]);
+
+  const game = Engine.create({ canvas: '#game', ppm: 64, gravity: 25, background: 'sky' });
+  let score = 0, message = '';
+  let msgTimer = 0;
+  const say = (t) => { message = t; msgTimer = game.time + 2.5; };
+
+  // ---------------- уровень ----------------
+  game.solid(10, 1, 44, 2, { color: 'green' });            // пол: верх на y = 0
+  game.solid(10, 2.5, 44, 1.2, { color: 'greenDark', body: false, z: -0.5 }); // декоративная полоса
+  game.solid(-12.5, -4, 1, 10);                             // стены
+  game.solid(32.5, -4, 1, 10);
+  game.solid(4, -2, 3, 0.4, { r: 0.2 });                    // платформы
+  game.solid(8.5, -3.6, 3, 0.4, { r: 0.2 });
+  game.solid(14, -2.2, 2, 0.4, { r: 0.2 });
+
+  // ящики (динамика, поворачиваются — это физика, не анимация)
+  for (let i = 0; i < 4; i++) {
+    game.add({
+      sprite: 'crate', x: 18 + (i % 2) * 0.82, y: -0.4 - Math.floor(i / 2) * 0.8, scale: 0.8,
+      tags: ['crate'],
+      body: { friction: 0.6, density: 2 },
+      onCollisionStart(other) { if (other.is('player') && Math.abs(other.vx) > 2) this.play('hit', { restart: true }); },
+    });
+  }
+  game.add({ sprite: 'crate', x: -4, y: -0.5, tags: ['crate'], body: { friction: 0.6, density: 2 } });
+
+  // монеты — статичные сенсоры со спрайтом
+  const coinSpots = [[2, -0.8], [3, -0.8], [4, -2.9], [8.5, -4.5], [9.5, -4.5], [14, -3.1], [24, -0.8], [25, -0.8], [26, -0.8]];
+  for (const [x, y] of coinSpots) {
+    game.add({
+      sprite: 'coin', x, y, tags: ['coin'],
+      body: { static: true, sensor: true },
+      onTriggerEnter(other) {
+        if (!other.is('player') || this.taken) return;
+        this.taken = true;
+        score++;
+        this.play('collect');
+      },
+      onAnimEnd(name) { if (name === 'collect') this.destroy(); },
+    });
+  }
+
+  // зона-триггер без спрайта
+  game.trigger({
+    x: 29, y: -1.5, w: 2, h: 3, visible: true, color: 'yellow', tag: 'player',
+    onEnter: () => say('Финиш! Монет: ' + score + ' / ' + coinSpots.length),
+    onExit: () => say('Возвращайся :)'),
+  });
+  // одноразовый триггер-подсказка
+  game.trigger({ x: 0, y: -1, w: 1, h: 2, tag: 'player', once: true,
+    onEnter: () => say('← → / A D — бег, Пробел / W — прыжок, ` — debug') });
+
+  // ---------------- игрок ----------------
+  const player = game.add({
+    name: 'player', tags: ['player'], sprite: 'hero', x: -2, y: -1, z: 1,
+    body: { fixedRotation: true, friction: 0, frictionStatic: 0, chamfer: 0.05, density: 1 },
+    speed: 6, jumpSpeed: 11, coyote: 0, wasGrounded: true,
+
+    update(dt, g) {
+      const inp = g.input;
+      const dir = inp.axis(['ArrowLeft', 'KeyA'], ['ArrowRight', 'KeyD']);
+      // плавный разгон к целевой скорости
+      const target = dir * this.speed;
+      const acc = this.grounded ? 40 : 20;
+      const dv = target - this.vx;
+      this.vx += Math.sign(dv) * Math.min(Math.abs(dv), acc * dt);
+      if (dir) this.flip = dir < 0;
+
+      this.coyote = this.grounded ? 0.1 : this.coyote - dt;
+      if (inp.pressed('Space', 'ArrowUp', 'KeyW') && this.coyote > 0) {
+        this.vy = -this.jumpSpeed;
+        this.coyote = 0;
+        this.play('jump', { restart: true });
+      }
+      if (!inp.down('Space', 'ArrowUp', 'KeyW') && this.vy < -3) this.vy = -3; // короткий прыжок
+
+      // выбор анимации
+      const anim = this.sprite.animName;
+      if (this.grounded && !this.wasGrounded) this.play('land', { restart: true });
+      else if (!this.grounded) { if (anim !== 'jump') this.play('jump'); }
+      else if (anim !== 'land' || this.sprite.finished) this.play(Math.abs(this.vx) > 0.5 ? 'run' : 'idle');
+      this.sprite.speed = anim === 'run' ? Math.max(0.6, Math.abs(this.vx) / this.speed) : 1;
+      this.wasGrounded = this.grounded;
+
+      if (this.y > 15) this.teleport(-2, -1);
+    },
+  });
+
+  game.camera.follow(player, { lerp: 6, offset: [0, -1.5] });
+  game.camera.bounds = { minX: -4, maxX: 24, minY: -6, maxY: 0 };
+
+  // клик — бросить ящик в мир
+  game.on('update', () => {
+    if (game.input.mouse.pressed) {
+      game.add({ sprite: 'crate', x: game.input.mouse.x, y: game.input.mouse.y, scale: 0.5, tags: ['crate'], body: { density: 2 } });
+    }
+  });
+
+  // ---------------- HUD ----------------
+  game.on('hud', (ctx, g) => {
+    ctx.font = 'bold 20px system-ui, sans-serif';
+    ctx.fillStyle = Sprites.color('ink');
+    ctx.fillText('Монеты: ' + score, 16, 32);
+    ctx.font = '13px system-ui, sans-serif';
+    ctx.globalAlpha = 0.6;
+    ctx.fillText('клик — бросить ящик · ` — физ. отладка · ' + g.entities.length + ' сущностей', 16, 54);
+    ctx.globalAlpha = 1;
+    const left = msgTimer - g.time;
+    if (left > 0) {
+      ctx.globalAlpha = Math.min(1, left);
+      ctx.font = 'bold 22px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(message, g.viewW / 2, 80);
+      ctx.textAlign = 'left';
+      ctx.globalAlpha = 1;
+    }
+  });
+
+  game.start();
+  window.game = game; // для экспериментов из консоли
+})();
+</script>
+</body>
+</html>
