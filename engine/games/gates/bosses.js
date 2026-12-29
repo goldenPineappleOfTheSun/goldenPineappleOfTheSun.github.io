@@ -194,3 +194,109 @@
     });
   };
 })(window.G);
+
+// ===== Лич =====
+// bolt — самонаводящаяся магия; nova — кольцо; ward — магический щит со всех сторон;
+// raise — поднимает павших скелетов (или призывает новых). Вблизи переносится прочь.
+(function (G) {
+  'use strict';
+  const { rnd } = G;
+  const C = (k) => Sprites.color(k);
+  const MAX_SKELETONS = 4;
+
+  G.FOES.lich = {
+    blood: '#7cf2c4', state: 'move', t: 0, plan: 1.5, last: '', ward: 0, wardCd: 4, shots: 0, side: 1,
+    set(s) { this.state = s; this.t = 0; this.shots = 0; },
+    think(dt, k, p) {
+      this.t += dt; this.plan -= dt; this.ward -= dt; this.wardCd -= dt;
+      const dx = p.x - this.x, ax = Math.abs(dx), hot = this.hp < this.maxHp * 0.5;
+      this.flip = dx < 0;
+      // парит: сам держит высоту, гравитация не действует
+      const hover = -2.6 + Math.sin(G.game.time * 1.7) * 0.5;
+      this.vy = Math.max(-4, Math.min(4, (hover - this.y) * 3)) * k;
+      if (p.ko) { this.vx = 0; this.play('idle'); return; }
+      const busy = this.state !== 'move';
+      const dir = busy ? 0 : ax < 6 ? -Math.sign(dx) : ax > 10 ? Math.sign(dx) : this.side;
+      const x = this.x + dir;
+      if (x < 2.5 || x > G.room.w - 2.5) this.side = -this.side;
+      this.vx += ((x < 2 || x > G.room.w - 2 ? 0 : dir * this.cfg.speed * k) - this.vx) * Math.min(1, dt * 4);
+      switch (this.state) {
+        case 'move':
+          this.play('idle');
+          if (ax < 2.6 && this.jumpCd <= 0) { this.blink(p); break; }
+          if (this.plan > 0) break;
+          {
+            const crew = G.game.findAll('skeleton').filter((e) => !e.ko).length;
+            const pick = ['bolt', 'bolt', 'nova'];
+            if (crew < MAX_SKELETONS - 1) pick.push('raise', 'raise');
+            if (this.wardCd <= 0) pick.push('ward', 'ward');
+            const list = pick.filter((s) => s !== this.last);
+            this.set((this.last = list[Math.floor(Math.random() * list.length)]));
+            this.alertT = 0.5; G.sound.play('warn');
+          }
+          break;
+        case 'bolt': {
+          const n = hot ? 5 : 3;
+          if (this.t > 0.45 + this.shots * 0.32) {
+            if (this.shots < n) {
+              this.shots++; this.play('attack', { restart: true });
+              const a = Math.atan2(p.y - this.y, dx) + rnd(-0.25, 0.25);
+              this.orb(a, this.cfg.boltDmg, 8.5, 1.4);
+            } else this.rest(hot);
+          }
+          break;
+        }
+        case 'nova':
+          this.play('cast');
+          if (this.t > 0.9 && this.shots < (hot ? 2 : 1) && this.t > 0.9 + this.shots * 0.5) {
+            const n = 12, off = this.shots * (Math.PI / n);
+            for (let i = 0; i < n; i++) this.orb(off + (i * Math.PI * 2) / n, this.cfg.novaDmg, 6.5, 0);
+            this.shots++; G.shake(0.2);
+          }
+          if (this.t > 1.7) this.rest(hot);
+          break;
+        case 'ward': // щит держится и после заклинания, лич продолжает атаковать
+          this.play('cast');
+          if (this.t > 0.4) { this.ward = 4; this.wardCd = 10; G.sound.play('freeze'); this.set('move'); this.plan = 0.4; }
+          break;
+        case 'raise':
+          this.play('cast');
+          for (const b of G.bones.slice(0, 3)) if (Math.random() < 0.3) G.burst(b.x + rnd(-0.4, 0.4), b.feet, 1, 'teal', 3, { g: -8 });
+          if (this.t > 1.4) { this.raise(); this.rest(hot); }
+          break;
+      }
+    },
+    orb(a, dmg, speed, home) {
+      G.sound.play('magic');
+      G.shoot({ x: this.x, y: this.y - 0.2, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, dmg, foe: true, magic: true, home, range: 24 });
+    },
+    raise() {
+      const crew = G.game.findAll('skeleton').filter((e) => !e.ko).length;
+      const spots = G.bones.splice(0, Math.min(3, MAX_SKELETONS - crew));
+      if (!spots.length) for (const s of [-1, 1]) spots.push({ x: Math.max(3, Math.min(G.room.w - 3, this.x + s * 2.5)), feet: 0 });
+      for (const b of spots) {
+        const e = G.spawnFoe('skeleton', b.x, -b.feet);
+        e.raised = true; e.awake = true;        // за воскрешённых золота не дают
+        e.play('rise', { restart: true, blend: 0 });
+        G.burst(b.x, b.feet - 0.3, 14, 'teal', 5, { g: -4 });
+      }
+      G.sound.play('magic');
+    },
+    rest(hot) { this.set('move'); this.plan = hot ? rnd(0.6, 1.1) : rnd(1.1, 1.8); },
+    blink(p) {
+      G.burst(this.x, this.y, 22, 'purple', 6, { g: 0 });
+      const x = p.x > G.room.w / 2 ? rnd(4, Math.max(5, p.x - 8)) : rnd(Math.min(G.room.w - 5, p.x + 8), G.room.w - 4);
+      this.teleport(x, this.y);
+      G.burst(this.x, this.y, 22, 'purple', 6, { g: 0 });
+      this.jumpCd = 4; G.sound.play('magic');
+    },
+    onBlast() { if (this.ward > 0) { this.ward = 0; G.popup(this.x, this.y - 1, 'Защита сбита', 'purple'); } },
+    drawExtra(ctx) {
+      if (!(this.ward > 0)) return;
+      const r = 1.15 + 0.05 * Math.sin(G.game.time * 8);
+      ctx.globalAlpha = this.ward < 1 ? 0.15 + 0.15 * Math.sin(this.ward * 30) : 0.28; ctx.fillStyle = C('purple');
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 0.9; ctx.strokeStyle = C('pink'); ctx.lineWidth = 0.06; ctx.stroke(); ctx.globalAlpha = 1;
+    },
+  };
+})(window.G);

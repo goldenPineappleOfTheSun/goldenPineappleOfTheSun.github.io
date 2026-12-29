@@ -23,4 +23,10 @@ Sprites.manifest([
   'medkit',
   'barricade',
   'stoneWall',
+  'skeleton',
+  'zombie',
+  'lich',
+  'molotov',
+  'dartTrap',
+  'axeTrap',
 ]);

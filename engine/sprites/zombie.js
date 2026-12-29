@@ -1,0 +1,87 @@
+// Зомби: раздутый, сутулый, руки вытянуты вперёд. Смотрит вправо.
+Sprites.define({
+  id: 'zombie',
+  title: 'Зомби',
+  size: 1,
+  hitbox: [0, 0.03, 0.5, 0.94],
+  palette: { rot: '#8fa58a', rotShade: '#6c8069', rotDark: '#47584a', shirt: '#6b5a72', shirtDark: '#4c3f55', flesh: '#a8485a', ooze: '#a6e05a' },
+  groups: {
+    root: { pivot: [0, 0.5] },
+    body: { pivot: [0, 0.3] },
+    head: { parent: 'body', pivot: [0.08, -0.06] },
+    jaw:  { parent: 'head', pivot: [0.12, -0.14] },
+    armB: { parent: 'body', pivot: [-0.05, 0.02] },
+    armF: { parent: 'body', pivot: [0, 0.06] },
+    legB: { pivot: [-0.1, 0.29] },
+    legF: { pivot: [0.1, 0.29] },
+  },
+  parts: [
+    { name: 'armB', g: 'armB', x: 0.24, y: 0.03, w: 0.36, h: 0.1, r: 0.05, c: 'rotShade' },
+    { name: 'handB', g: 'armB', x: 0.42, y: 0.04, w: 0.12, h: 0.12, r: 0.04, c: 'rotDark' },
+    { name: 'legB', g: 'legB', x: -0.1, y: 0.38, w: 0.15, h: 0.18, r: 0.03, c: 'shirtDark' },
+    { name: 'footB', g: 'legB', x: -0.07, y: 0.46, w: 0.2, h: 0.08, r: [0.03, 0.04, 0.02, 0.02], c: 'rotDark' },
+    { name: 'torso', g: 'body', x: -0.02, y: 0.12, w: 0.5, h: 0.4, r: [0.16, 0.12, 0.08, 0.1], c: 'shirt' },
+    { name: 'belly', g: 'body', x: 0.12, y: 0.22, w: 0.24, h: 0.16, r: 0.07, c: 'rot' },
+    { name: 'wound', g: 'body', x: 0.1, y: 0.13, w: 0.14, h: 0.08, r: 0.03, c: 'flesh' },
+    { name: 'rib', g: 'body', x: 0.1, y: 0.13, w: 0.08, h: 0.03, r: 0.01, c: 'paper' },
+    { name: 'tear', g: 'body', x: -0.14, y: 0.29, w: 0.18, h: 0.08, r: 0.02, c: 'shirtDark' },
+    { name: 'legF', g: 'legF', x: 0.1, y: 0.38, w: 0.15, h: 0.18, r: 0.03, c: 'shirtDark' },
+    { name: 'footF', g: 'legF', x: 0.13, y: 0.46, w: 0.2, h: 0.08, r: [0.03, 0.04, 0.02, 0.02], c: 'rotShade' },
+    { name: 'head', g: 'head', x: 0.08, y: -0.24, w: 0.42, h: 0.36, r: [0.13, 0.15, 0.06, 0.1], c: 'rot' },
+    { name: 'brain', g: 'head', x: -0.02, y: -0.4, w: 0.18, h: 0.09, r: [0.05, 0.05, 0.02, 0.02], c: 'flesh' },
+    { name: 'hair', g: 'head', x: -0.1, y: -0.3, w: 0.1, h: 0.18, r: [0.04, 0.01, 0.02, 0.05], c: 'rotDark' },
+    { name: 'socketB', g: 'head', x: 0.11, y: -0.25, w: 0.11, h: 0.1, r: 0.04, c: 'rotDark' },
+    { name: 'eyeB', g: 'head', x: 0.12, y: -0.25, w: 0.06, h: 0.06, r: 0.03, c: 'ooze' },
+    { name: 'eyeF', g: 'head', x: 0.24, y: -0.26, w: 0.09, h: 0.09, r: 0.04, c: 'paper' },
+    { name: 'pupil', g: 'head', x: 0.26, y: -0.25, w: 0.04, h: 0.04, r: 0.02, c: 'ink' },
+    { name: 'maw', g: 'head', x: 0.17, y: -0.12, w: 0.22, h: 0.08, r: 0.02, c: 'ink' },
+    { name: 'jaw', g: 'jaw', x: 0.15, y: -0.07, w: 0.3, h: 0.08, r: [0.02, 0.02, 0.05, 0.05], c: 'rotShade' },
+    { name: 'drool', g: 'jaw', x: 0.24, y: -0.02, w: 0.05, h: 0.1, r: 0.025, c: 'ooze' },
+    { name: 'sleeve', g: 'armF', x: 0.08, y: 0.08, w: 0.2, h: 0.14, r: 0.05, c: 'shirtDark' },
+    { name: 'armF', g: 'armF', x: 0.28, y: 0.08, w: 0.34, h: 0.11, r: 0.05, c: 'rot' },
+    { name: 'handF', g: 'armF', x: 0.47, y: 0.09, w: 0.13, h: 0.14, r: 0.04, c: 'rotShade' },
+    { name: 'claw', g: 'armF', x: 0.54, y: 0.1, w: 0.05, h: 0.1, r: 0.02, c: 'ooze' },
+  ],
+  anims: {
+    idle: {
+      len: 2,
+      tracks: {
+        body: { x: [[0, 0, 'sine'], [0.5, 0.025, 'sine'], [1, 0]], sy: [[0, 1, 'sine'], [0.5, 0.96, 'sine'], [1, 1]] },
+        jaw:  { y: [[0, 0, 'sine'], [0.5, 0.03, 'sine'], [1, 0]] },
+        armF: { y: [[0, 0, 'sine'], [0.5, 0.03, 'sine'], [1, 0]] },
+      },
+    },
+    walk: {
+      len: 1,
+      tracks: {
+        legF: {
+          x: [[0, 0.06, 'sine'], [0.5, -0.06, 'sine'], [1, 0.06]],
+          y: [[0, 0], [0.5, 0, 'out'], [0.75, -0.04, 'in'], [1, 0]],
+        },
+        legB: {
+          x: [[0, -0.06, 'sine'], [0.5, 0.06, 'sine'], [1, -0.06]],
+          y: [[0, 0, 'out'], [0.25, -0.04, 'in'], [0.5, 0], [1, 0]],
+        },
+        body: { x: [[0, 0, 'sine'], [0.25, 0.03, 'sine'], [0.5, 0, 'sine'], [0.75, -0.03, 'sine'], [1, 0]], y: [[0, 0, 'sine'], [0.25, -0.02, 'sine'], [0.5, 0, 'sine'], [0.75, -0.02, 'sine'], [1, 0]] },
+        armF: { y: [[0, 0, 'sine'], [0.5, -0.04, 'sine'], [1, 0]] },
+        armB: { y: [[0, -0.04, 'sine'], [0.5, 0, 'sine'], [1, -0.04]] },
+        jaw:  { y: [[0, 0, 'sine'], [0.5, 0.03, 'sine'], [1, 0]] },
+      },
+    },
+    // тянется, затем хватает
+    attack: {
+      len: 0.9, loop: false, next: 'idle',
+      events: [[0.52, 'hit']],
+      tracks: {
+        armF: { x: [[0, 0, 'out'], [0.42, -0.14, 'in'], [0.52, 0.16], [0.72, 0.16, 'inOut'], [1, 0]], y: [[0, 0, 'out'], [0.42, -0.2, 'in'], [0.52, 0.02], [1, 0]] },
+        armB: { x: [[0, 0, 'out'], [0.42, -0.12, 'in'], [0.52, 0.14], [0.72, 0.14, 'inOut'], [1, 0]], y: [[0, 0, 'out'], [0.42, -0.2, 'in'], [0.52, 0.02], [1, 0]] },
+        body: { x: [[0, 0, 'out'], [0.42, -0.06, 'in'], [0.52, 0.1], [0.72, 0.1, 'inOut'], [1, 0]] },
+        jaw:  { y: [[0, 0, 'out'], [0.42, 0.07], [0.52, 0], [1, 0]] },
+      },
+    },
+    hurt: {
+      len: 0.35, loop: false, next: 'idle',
+      tracks: { root: { x: [[0, -0.06, 'out'], [1, 0]], sx: [[0, 0.93, 'out'], [1, 1]] }, jaw: { y: [[0, 0.06, 'out'], [1, 0]] } },
+    },
+  },
+});

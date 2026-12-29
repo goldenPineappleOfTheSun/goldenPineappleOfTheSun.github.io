@@ -4,7 +4,7 @@
   const { rnd } = G;
   const C = (k) => Sprites.color(k);
 
-  G.bullets = []; G.parts = []; G.stuck = []; G.popups = []; G.marks = [];
+  G.bullets = []; G.parts = []; G.stuck = []; G.popups = []; G.marks = []; G.fires = []; G.bones = [];
   G.shakeAmt = 0;
   G.shake = (a) => { G.shakeAmt = Math.max(G.shakeAmt, a); };
   G.popup = (x, y, text, color) => G.popups.push({ x, y, text, color: color || 'white', t: 0 });
@@ -58,7 +58,7 @@
     return b.x0 < x + w / 2 && b.x1 > x - w / 2 && b.y0 < y + h / 2 && b.y1 > y - h / 2;
   };
 
-  /** b: { x, y, vx, vy, dmg, range, foe, arrow, g, color, effects, pellets } */
+  /** b: { x, y, vx, vy, dmg, range, foe, any, arrow, magic, dart, g, color, effects, pellets }. any — задевает всех (ловушки). */
   G.shoot = (b) => { b.left = b.range || 60; b.trail = []; b.px = b.x; b.py = b.y; G.bullets.push(b); return b; };
 
   G.stepBullets = (dt) => {
@@ -67,6 +67,15 @@
     const pl = G.player;
     G.bullets = G.bullets.filter((b) => {
       b.vy += (b.g || 0) * dt;
+      if (b.magic && b.home > 0 && !pl.ko) { // магия слегка доворачивает за игроком
+        b.home -= dt;
+        const v = Math.hypot(b.vx, b.vy), a = Math.atan2(b.vy, b.vx);
+        let da = Math.atan2(pl.y - b.y, pl.x - b.x) - a;
+        da = Math.atan2(Math.sin(da), Math.cos(da));
+        const na = a + Math.max(-1.5 * dt, Math.min(1.5 * dt, da));
+        b.vx = Math.cos(na) * v; b.vy = Math.sin(na) * v;
+      }
+      if (b.magic && Math.random() < 0.4) G.burst(b.x, b.y, 1, 'purple', 1, { g: 0 });
       let dx = b.vx * dt, dy = b.vy * dt;
       const len = Math.hypot(dx, dy);
       let spent = false;
@@ -75,7 +84,7 @@
 
       let t = 2, hit = null;
       for (const w of walls) { if (w.dead) continue; const k = segBox(b.x, b.y, dx, dy, bodyBox(w)); if (k >= 0 && k < t) { t = k; hit = w; } }
-      for (const e of b.foe ? [pl] : targets) {
+      for (const e of b.any ? [pl, ...targets] : b.foe ? [pl] : targets) {
         if (e.dead || e.ko) continue;
         const k = segBox(b.x, b.y, dx, dy, G.hurtBox(e));
         if (k >= 0 && k < t) { t = k; hit = e; }
@@ -84,11 +93,11 @@
       if (hit) {
         b.x += dx * t; b.y += dy * t;
         const back = Math.atan2(-b.vy, -b.vx);
-        if (hit === pl) pl.damage(b.dmg, b.x - b.vx, 'arrow');
-        else if (hit.is('enemy')) G.hurtEnemy(hit, b.dmg, { fromX: b.x - b.vx, x: b.x, y: b.y, kind: 'bullet', effects: b.effects, share: b.pellets || 1, back });
+        if (hit === pl) pl.damage(b.dmg, b.x - b.vx, 'arrow', b.dart ? { poison: true } : null);
+        else if (hit.is('enemy')) G.hurtEnemy(hit, b.dart ? G.TRAPS.dart.foeDmg : b.dmg, { fromX: b.x - b.vx, x: b.x, y: b.y, kind: 'bullet', effects: b.effects, share: b.pellets || 1, back });
         else {
           G.burst(b.x, b.y, 3, hit.is('crate') ? 'wood' : 'mist', 4, { dir: back });
-          if (hit.is('crate') && !b.foe) hit.damage(b.dmg, b.x - b.vx);
+          if (hit.is('crate') && !b.foe && !b.any) hit.damage(b.dmg, b.x - b.vx);
           if (hit.is('crate') && !hit.dead) hit.impulse((b.vx / 30) * b.dmg * 0.02 * hit.mass, 0);
           if (b.arrow && !hit.is('crate')) G.stuck.push({ x: b.x, y: b.y, a: Math.atan2(b.vy, b.vx), t: 4, on: hit });
         }
@@ -108,9 +117,12 @@
   G.hurtEnemy = (e, dmg, hit) => {
     if (e.ko || e.dead) return;
     const front = Math.sign(hit.fromX - e.x) === (e.flip ? -1 : 1);
-    if (e.guard && front && (hit.kind === 'bullet' || hit.kind === 'melee')) {
-      G.burst(hit.x, hit.y, 4, 'yellow', 6, { dir: hit.back });
+    const direct = hit.kind === 'bullet' || hit.kind === 'melee';
+    if (direct && !hit.pierce && !(e.frozen > 0) && (e.ward > 0 || (e.guard && front))) {
+      G.burst(hit.x, hit.y, 4, e.ward > 0 ? 'purple' : 'yellow', 6, { dir: hit.back });
       G.sound.play('clang');
+      if (e.wake) e.wake();
+      if (e.onBlock) e.onBlock(dmg);
       return;
     }
     if (e.wake) e.wake();
@@ -167,6 +179,39 @@
     return e.frozen > 0 ? 0 : e.chill > 0 ? 0.5 : 1;
   };
 
+  // ---------------- огонь на полу (коктейль Молотова) ----------------
+  /** Лужа растекается по опоре под точкой удара и обрезается её краями. */
+  G.ignite = (x, y) => {
+    const M = G.MOLOTOV;
+    G.sound.play('break'); G.sound.play('fire');
+    G.burst(x, y, 24, 'orange', 8, { size: 2, g: 3 }); G.burst(x, y, 12, 'yellow', 5, { size: 2, g: 0 });
+    let best = null, top = 1e9;
+    for (const e of G.game.entities) {
+      if (!e.body || e.dead || !(e.is('platform') || (e.is('solid') && e.body.isStatic))) continue;
+      const b = bodyBox(e);
+      if (x >= b.x0 - 0.1 && x <= b.x1 + 0.1 && b.y0 > y - 0.6 && b.y0 < top) { top = b.y0; best = b; }
+    }
+    if (best) G.fires.push({ x0: Math.max(x - M.radius, best.x0), x1: Math.min(x + M.radius, best.x1), y: top, t: M.time });
+    // кого плеснуло сразу
+    for (const e of [G.player, ...G.game.findAll('enemy')]) if (!e.ko && Math.hypot(e.x - x, e.y - y) < 1.5) G.setAlight(e);
+  };
+  G.setAlight = (e) => {
+    const M = G.MOLOTOV;
+    if (e === G.player) e.burn = { ...M.playerBurn };
+    else { if (e.wake) e.wake(); e.burn = { t: M.burn.t, dps: Math.max(M.burn.dps, e.burn ? e.burn.dps : 0) }; }
+  };
+  G.stepFires = (dt) => {
+    for (const f of G.fires) {
+      f.t -= dt;
+      const w = f.x1 - f.x0;
+      if (Math.random() < dt * w * 9) G.parts.push({ x: rnd(f.x0, f.x1), y: f.y - 0.1, vx: 0, vy: rnd(-3, -1.2), s: rnd(0.1, 0.22), t: 0, life: rnd(0.3, 0.6), color: Math.random() < 0.4 ? 'yellow' : 'orange', g: 0 });
+      const inside = (e) => { const b = G.hurtBox(e); return b.x1 > f.x0 && b.x0 < f.x1 && b.y1 > f.y - 0.55 && b.y0 < f.y; };
+      for (const e of [G.player, ...G.game.findAll('enemy')]) if (!e.ko && inside(e)) G.setAlight(e);
+      for (const c of G.game.findAll('crate')) if (c.x > f.x0 && c.x < f.x1 && Math.abs(c.y + c.bh / 2 - f.y) < 0.3) { c.hp -= 6 * dt; if (c.hp <= 0) c.shatter(c.x); }
+    }
+    G.fires = G.fires.filter((f) => f.t > 0);
+  };
+
   /** Рисуется поверх противника: лёд, вспышка попадания. */
   G.drawStatus = (e, ctx) => {
     if (e.frozen > 0) {
@@ -194,6 +239,23 @@
     const v = Math.hypot(vx, vy), max = 17;
     if (v > max) { vx *= max / v; vy *= max / v; }
     return { vx, vy };
+  };
+  /** Общий бросок: kind — 'grenade' или 'molotov'. */
+  G.throwItem = (kind, x, y, v, effects) => (kind === 'molotov' ? G.throwMolotov(x, y, v) : G.throwGrenade(x, y, v, effects));
+  G.throwMolotov = (x, y, v) => {
+    const e = G.game.add({
+      sprite: 'molotov', x, y, z: 3, tags: ['grenade'], fuse: 6, boom: false,
+      body: { shape: 'circle', r: 0.13, friction: 0.4, frictionAir: 0, density: 0.5, collisionFilter: structuredClone(G.MASK.grenade) },
+      update(dt) {
+        G.platformMask(this, dt); this.fuse -= dt;
+        G.burst(this.x, this.y, 1, 'orange', 1, { g: -4 });
+        if (this.boom || this.fuse <= 0) { this.destroy(); if (this.fuse > 0) G.ignite(this.x, this.y); }
+      },
+      // разбивается о пол и врагов; от стен отскакивает и падает
+      onCollisionStart(o, n) { if ((o.is('enemy') && !o.ko) || n.ny > 0.5) this.boom = true; },
+    });
+    e.setVelocity(v.vx, v.vy);
+    e.angularVelocity = v.vx;
   };
   G.throwGrenade = (x, y, v, effects) => {
     const e = G.game.add({
@@ -257,10 +319,26 @@
         }
       }
       ctx.globalAlpha = 1;
+      for (const f of G.fires) {
+        const n = Math.max(1, Math.round((f.x1 - f.x0) / 0.32)), w = (f.x1 - f.x0) / n, a = Math.min(1, f.t / 2);
+        for (let i = 0; i < n; i++) {
+          const q = Math.sin(G.game.time * 9 + i * 2.1) * 0.5 + 0.5, h = (0.3 + 0.4 * q) * (0.4 + 0.6 * a), cx = f.x0 + (i + 0.5) * w;
+          ctx.globalAlpha = 0.9 * a;
+          for (const [c, k] of [['orange', 1], ['yellow', 0.55]]) { ctx.fillStyle = C(c); Sprites.roundRectPath(ctx, cx - (w * 0.55 * k), f.y - h * k, w * 1.1 * k, h * k, [w * 0.5, w * 0.5, 0, 0]); ctx.fill(); }
+        }
+      }
+      ctx.globalAlpha = 1;
       for (const s of G.stuck) { ctx.globalAlpha = Math.min(1, s.t); arrowShape(ctx, s.x, s.y, s.a); }
       ctx.globalAlpha = 1;
       for (const b of G.bullets) {
         const a = Math.atan2(b.vy, b.vx);
+        if (b.magic) {
+          const r = 0.2 + 0.04 * Math.sin(G.game.time * 20 + b.y);
+          for (const [c, k, al] of [['purple', 1.6, 0.35], ['purple', 1, 1], ['white', 0.45, 1]]) { ctx.globalAlpha = al; ctx.fillStyle = C(c); Sprites.roundRectPath(ctx, b.x - r * k, b.y - r * k, 2 * r * k, 2 * r * k, [r * k * 0.7, r * k * 0.7, r * k * 0.7, r * k * 0.7]); ctx.fill(); }
+          ctx.globalAlpha = 1;
+          continue;
+        }
+        if (b.dart) { ctx.fillStyle = C('woodDark'); ctx.fillRect(b.x - 0.2, b.y - 0.03, 0.4, 0.06); ctx.fillStyle = C('lime'); ctx.fillRect(b.x + (b.vx > 0 ? 0.12 : -0.24), b.y - 0.05, 0.12, 0.1); continue; }
         if (b.arrow) {
           if (b.heavy) { ctx.globalAlpha = 0.5; ctx.fillStyle = C('yellow'); ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(a); ctx.fillRect(-2.6, -0.04, 2.2, 0.08); ctx.restore(); ctx.globalAlpha = 1; }
           arrowShape(ctx, b.x, b.y, a, b.heavy);

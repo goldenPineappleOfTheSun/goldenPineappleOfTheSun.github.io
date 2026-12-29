@@ -7,23 +7,26 @@
 
   /** Состояние забега — переживает смену комнат. */
   G.newState = () => ({
-    room: 0, hp: P.hp, weapons: ['pistol'], cur: 0, medkits: P.start.medkits, grenades: P.start.grenades,
+    room: 0, hp: P.hp, weapon: 'pistol', medkits: P.start.medkits,
+    thrown: { kind: 'grenade', n: P.start.grenades }, gold: 0, threat: 0,
+    perks: { ammo: 0, jump: 0, pierce: 0, luck: 0 },
     ammo: { light: P.start.light, rifle: P.start.rifle, shell: P.start.shell },
     effects: { poison: 0, fire: 0, ice: 0 }, kills: 0, time: 0,
   });
 
+  G.ammoMax = (type) => Math.round(G.AMMO[type].max * (1 + G.PERKS.ammo.k * G.state.perks.ammo));
   G.addAmmo = (type, n) => {
-    const st = G.state, add = Math.min(n, G.AMMO[type].max - st.ammo[type]);
+    const st = G.state, add = Math.max(0, Math.min(n, G.ammoMax(type) - st.ammo[type]));
     st.ammo[type] += add;
     return add;
   };
-  /** Взять оружие. Если места нет — заменяет то, что в руках. Возвращает выброшенное. */
-  G.takeWeapon = (id) => {
-    const st = G.state;
-    if (st.weapons.includes(id)) return null;
-    if (st.weapons.length < G.WEAPON_SLOTS) { st.weapons.push(id); st.cur = st.weapons.length - 1; return null; }
-    const old = st.weapons[st.cur];
-    st.weapons[st.cur] = id;
+  /** Слот оружия один: новое заменяет старое, патроны остаются. Возвращает прежнее. */
+  G.takeWeapon = (id) => { const old = G.state.weapon; G.state.weapon = id; return old; };
+  /** Метательное: другой вид вытесняет прежний. Возвращает вытесненное { kind, n } или null. */
+  G.takeThrown = (kind, n) => {
+    const t = G.state.thrown, old = t.kind !== kind && t.n > 0 ? { ...t } : null;
+    if (t.kind !== kind) { t.kind = kind; t.n = 0; }
+    t.n = Math.min(G.THROWN[kind].max, t.n + n);
     return old;
   };
 
@@ -33,10 +36,10 @@
       name: 'player', tags: ['player'], sprite: 'gunnerBody', x, y: -0.7, z: 2, scale: 1.25,
       body: { fixedRotation: true, friction: 0, frictionStatic: 0, chamfer: 0.05, density: 1.5, collisionFilter: structuredClone(G.MASK.player) },
       ko: false, crouching: false, aim: 0, fireCd: 0, meleeCd: 0, meleeT: 0, inv: 0, hurtT: 0, coyote: 0, jumpBuf: 0, kick: 0,
-      wasGrounded: true, aimingGrenade: false, muzzleT: 0, near: null, warnT: 0,
+      wasGrounded: true, aimingGrenade: false, muzzleT: 0, near: null, warnT: 0, airJumps: 0, poison: null, burn: null,
 
       shoulder() { return { x: this.x, y: this.y + (this.crouching ? 0.13 : -0.12) }; },
-      weapon() { return G.WEAPONS[st.weapons[st.cur]]; },
+      weapon() { return G.WEAPONS[st.weapon]; },
 
       update(dt, g) {
         G.platformMask(this, dt);
@@ -44,6 +47,8 @@
         const inp = g.input, m = G.mouse;
         for (const k of ['fireCd', 'meleeCd', 'meleeT', 'inv', 'hurtT', 'jumpBuf', 'muzzleT', 'warnT']) this[k] -= dt;
         this.kick *= Math.exp(-14 * dt);
+        this.status(dt);
+        if (this.ko) return;
 
         // --- движение ---
         this.crouching = this.grounded && inp.down('KeyS', 'ArrowDown');
@@ -59,6 +64,13 @@
           if (this.crouching && this.onPlatform) this.dropT = 0.25;
           else { this.vy = -P.jump; this.jumped = true; this.play('jump', { restart: true }); G.sound.play('jump'); }
         }
+        // двойной прыжок (улучшение из лавки)
+        if (this.grounded) this.airJumps = st.perks.jump;
+        else if (this.airJumps > 0 && this.coyote <= 0 && inp.pressed('Space', 'KeyW', 'ArrowUp')) {
+          this.airJumps--; this.jumpBuf = 0; this.vy = -P.jump * 0.88; this.jumped = true;
+          this.play('jump', { restart: true }); G.sound.play('jump');
+          G.burst(this.x, this.y + this.bh / 2, 8, 'white', 3, { g: 0 });
+        }
         if (this.jumped && this.vy < -4 && !inp.down('Space', 'KeyW', 'ArrowUp')) this.vy = -4;
         if (this.vy >= 0) this.jumped = false;
 
@@ -67,17 +79,13 @@
         this.aim = Math.atan2(inp.mouse.y - s.y, inp.mouse.x - s.x);
         this.flip = Math.abs(this.aim) > Math.PI / 2;
 
-        // --- выбор оружия ---
-        for (let i = 0; i < G.WEAPON_SLOTS; i++) if (inp.pressed('Digit' + (i + 1)) && st.weapons[i]) st.cur = i;
-        if (m.wheel) { st.cur = (st.cur + Math.sign(m.wheel) + st.weapons.length) % st.weapons.length; m.wheel = 0; }
-
-        // --- граната: зажать — показать траекторию, отпустить — бросить ---
+        // --- граната или коктейль: зажать — показать траекторию, отпустить — бросить ---
         const wantG = m.right || inp.down('KeyG');
-        if (wantG && st.grenades > 0) this.aimingGrenade = true;
+        if (wantG && st.thrown.n > 0) this.aimingGrenade = true;
         else if (this.aimingGrenade) {
           this.aimingGrenade = false;
-          st.grenades--;
-          G.throwGrenade(s.x, s.y - 0.15, G.throwVelocity(s.x, s.y - 0.15, inp.mouse.x, inp.mouse.y), { ...st.effects });
+          st.thrown.n--;
+          G.throwItem(st.thrown.kind, s.x, s.y - 0.15, G.throwVelocity(s.x, s.y - 0.15, inp.mouse.x, inp.mouse.y), { ...st.effects });
           this.meleeT = 0.12; G.sound.play('swing');
         }
 
@@ -111,7 +119,7 @@
         this.fireCd = 1 / w.rate;
         this.kick = w.kick; this.muzzleT = 0.05;
         G.shake(w.kick * 0.5);
-        G.sound.play(st.weapons[st.cur]);
+        G.sound.play(st.weapon);
         const fx = st.effects, color = fx.fire ? 'orange' : fx.ice ? 'sky' : fx.poison ? 'lime' : 'yellow';
         for (let i = 0; i < w.pellets; i++) {
           const a = this.aim + (rnd(-1, 1) * w.spread * Math.PI) / 180, v = w.speed * rnd(0.95, 1.05);
@@ -127,7 +135,7 @@
         const d = this.flip ? -1 : 1, cx = this.x + d * P.melee.reach * 0.55;
         for (const e of G.game.findAll('enemy')) {
           if (!e.ko && G.overlap(e, cx, this.y, P.melee.reach, 1.5) && G.clearLine(s.x, s.y, e.x, e.y)) {
-            G.hurtEnemy(e, P.melee.dmg, { fromX: this.x, x: e.x - d * e.bw / 2, y: s.y, kind: 'melee', back: d > 0 ? Math.PI : 0 });
+            G.hurtEnemy(e, P.melee.dmg, { fromX: this.x, x: e.x - d * e.bw / 2, y: s.y, kind: 'melee', pierce: st.perks.pierce > 0, back: d > 0 ? Math.PI : 0 });
             G.shake(0.1);
           }
         }
@@ -141,6 +149,7 @@
         st.medkits--;
         G.popup(this.x, this.y - 0.9, '+' + Math.round(to - st.hp), 'lime');
         st.hp = to;
+        this.poison = this.burn = null; // заодно снимает яд и огонь
         G.burst(this.x, this.y, 14, 'lime', 3, { g: -5, life: 1.6 });
         G.sound.play('heal');
       },
@@ -153,17 +162,26 @@
           let text = null;
           if (it.kind === 'ammo') { const n = G.addAmmo(it.data.type, it.data.n); if (n) text = '+' + n + ' ' + G.AMMO[it.data.type].name; }
           else if (it.kind === 'medkit') { if (st.medkits < P.medkits) { st.medkits++; text = '+ аптечка'; } }
-          else if (it.kind === 'grenade') { if (st.grenades < P.grenades) { st.grenades++; text = '+ граната'; } }
+          else if (it.kind === 'coin') { st.gold++; text = '+1 золото'; }
+          else if (G.THROWN[it.kind]) {
+            const T = G.THROWN[it.kind], swap = st.thrown.kind !== it.kind && st.thrown.n > 0;
+            if (swap && !use) { this.near = { text: 'E — взять: ' + T.one + ' (вместо: ' + G.THROWN[st.thrown.kind].name.toLowerCase() + ')', x: it.x, y: it.y }; continue; }
+            if (swap) use = false;
+            else if (st.thrown.kind === it.kind && st.thrown.n >= T.max) continue;
+            const old = G.takeThrown(it.kind, it.data.n || 1);
+            if (old) G.dropItem(old.kind, this.x, this.y - 0.3, { n: old.n }).wait = 0.6; // прежнее выпадает
+            text = '+ ' + T.one;
+          }
           else if (it.kind === 'weapon') {
             const w = G.WEAPONS[it.data.id];
-            if (st.weapons.includes(it.data.id)) { if (G.addAmmo(w.ammo, G.AMMO[w.ammo].pack)) text = '+ патроны'; }
+            if (st.weapon === it.data.id) { if (G.addAmmo(w.ammo, G.AMMO[w.ammo].pack)) text = '+ патроны'; }
             else if (use) {
               const old = G.takeWeapon(it.data.id);
-              if (old) { G.dropItem('weapon', this.x, this.y - 0.3, { id: old }).wait = 0.6; }
+              G.dropItem('weapon', this.x, this.y - 0.3, { id: old }).wait = 0.6;
               text = w.name; use = false;
-            } else this.near = { text: 'E — взять: ' + w.name + (st.weapons.length >= G.WEAPON_SLOTS ? ' (вместо: ' + this.weapon().name + ')' : ''), x: it.x, y: it.y };
+            } else this.near = { text: 'E — взять: ' + w.name + ' (вместо: ' + this.weapon().name + ')', x: it.x, y: it.y };
           }
-          if (text) { G.popup(it.x, it.y - 0.6, text, 'yellow'); G.sound.play('pickup'); it.destroy(); }
+          if (text) { G.popup(it.x, it.y - 0.6, text, 'yellow'); G.sound.play(it.kind === 'coin' ? 'coin' : 'pickup'); it.destroy(); }
         }
         const gate = G.room.gate;
         if (!this.near && G.room.cleared && Math.abs(this.x - gate.x) < 1 && this.y > -2) {
@@ -172,20 +190,35 @@
         }
       },
 
-      damage(n, fromX, kind) {
+      /** Яд и огонь на игроке: урон идёт мимо неуязвимости. */
+      status(dt) {
+        for (const [key, color] of [['poison', 'lime'], ['burn', 'orange']]) {
+          const q = this[key];
+          if (!q || G.room.leaving) continue;
+          q.t -= dt;
+          st.hp -= q.dps * dt;
+          if (Math.random() < dt * 14) G.parts.push({ x: this.x + rnd(-0.3, 0.3), y: this.y + rnd(-0.5, 0.5), vx: 0, vy: key === 'burn' ? -2.4 : -0.8, s: rnd(0.07, 0.15), t: 0, life: 0.5, color, g: 0 });
+          if (q.t <= 0) this[key] = null;
+        }
+        if (st.hp <= 0) this.fall(this.x);
+      },
+
+      damage(n, fromX, kind, extra) {
         if (this.ko || this.inv > 0 || G.room.leaving) return;
+        if (extra && extra.poison) { if (!this.poison) G.popup(this.x, this.y - 1.1, 'Отравлен', 'lime'); this.poison = { ...G.PLAYER_POISON }; }
         st.hp -= n;
         this.inv = kind === 'arrow' ? 0.1 : 0.45;
         G.burst(this.x, this.y, 8, 'red', 5);
         G.popup(this.x, this.y - 0.8, '−' + n, 'red');
         G.sound.play('hurt'); G.shake(Math.min(0.35, n * 0.015)); G.redT = 0.35;
         if (n >= 15) { this.hurtT = 0.18; this.setVelocity((Math.sign(this.x - fromX) || 1) * 6, -4); this.play('hurt', { restart: true }); }
-        if (st.hp <= 0) {
-          st.hp = 0; this.ko = true; this.crouching = false; this.near = null; this.alpha = 0;
-          G.corpse(this, 'gunner', Math.sign(this.x - fromX) || 1, 99);
-          G.sound.play('die');
-          G.over = 1.5;
-        }
+        if (st.hp <= 0) this.fall(fromX);
+      },
+      fall(fromX) {
+        st.hp = 0; this.ko = true; this.crouching = false; this.near = null; this.alpha = 0;
+        G.corpse(this, 'gunner', Math.sign(this.x - fromX) || 1, 99);
+        G.sound.play('die');
+        G.over = 1.5;
       },
 
       // руки и оружие поворачиваются за курсором — поэтому рисуются отдельно от спрайта
@@ -201,8 +234,9 @@
         const block = (x, y, w, h, r, c) => Sprites.drawBlock(ctx, m, x, y, w, h, [r, r, r, r], C(c), null);
         const w = this.weapon(), long = w.muzzle > 0.5;
         block(at * 0.55 + 0.08, 0.07, at + (long ? 0.3 : 0.12), 0.12, 0.06, '#33465a');
-        if (st.grenades > 0 && this.aimingGrenade) {
-          Sprites.drawPose(ctx, Sprites.get('grenade'), Sprites.restPose(Sprites.get('grenade')), M.mul(m, [1.1, 0, 0, 1.1, 0.42, -0.02]));
+        if (st.thrown.n > 0 && this.aimingGrenade) {
+          const def = Sprites.get(G.THROWN[st.thrown.kind].sprite);
+          Sprites.drawPose(ctx, def, Sprites.restPose(def), M.mul(m, [1.1, 0, 0, 1.1, 0.42, -0.02]));
         } else {
           const def = Sprites.get(w.sprite);
           Sprites.drawPose(ctx, def, Sprites.restPose(def), M.mul(m, [1.1, 0, 0, 1.1, at, 0]));

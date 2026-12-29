@@ -67,6 +67,10 @@
     die: () => { tone(0.35, 0.25, 220, 60, 'sawtooth'); },
     gate: () => { noise(0.7, 0.8, 500); tone(0.3, 0.7, 70, 120, 'sawtooth'); },
     warn: () => { tone(0.3, 0.16, 520, 520); },
+    coin: () => { tone(0.18, 0.07, 1050, 1050, 'triangle'); setTimeout(() => tone(0.18, 0.16, 1570, 1570, 'triangle'), 60); },
+    fire: () => noise(0.8, 0.9, 900),
+    magic: () => { tone(0.2, 0.25, 700, 240, 'sine'); tone(0.12, 0.2, 1100, 500, 'triangle'); },
+    plate: () => { noise(0.4, 0.08, 700); tone(0.25, 0.1, 180, 120); },
     win: () => { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(0.3, 0.3, f, f, 'triangle'), i * 130)); },
   };
 

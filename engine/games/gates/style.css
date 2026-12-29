@@ -2,7 +2,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #15131f; }
 canvas#game { display: block; width: 100vw; height: 100vh; cursor: none; }
 #overlay {
   position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 18px; padding: 20px; box-sizing: border-box; overflow: auto;
+  gap: 12px; padding: 16px; box-sizing: border-box; overflow: auto;
   background: rgba(21, 19, 31, .8); color: #eef0f6; font: 16px/1.45 system-ui, sans-serif; text-align: center;
 }
 #overlay[hidden] { display: none; }
@@ -13,18 +13,26 @@ canvas#game { display: block; width: 100vw; height: 100vh; cursor: none; }
 #overlay button:focus-visible { outline: 3px solid #f6c945; outline-offset: 3px; }
 .go { background: #e0485c; padding: 12px 30px; border-radius: 12px; font-size: 19px !important; font-weight: 700 !important; }
 .go:hover { background: #ee5c70; }
-.cards { display: flex; flex-wrap: wrap; gap: 16px; justify-content: center; }
+.cards { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
 .card {
-  width: 220px; min-height: 290px; padding: 16px; border-radius: 16px; background: #2d3147;
-  display: flex; flex-direction: column; align-items: center; gap: 8px; box-sizing: border-box;
+  width: 210px; min-height: 206px; padding: 12px; border-radius: 16px; background: #2d3147; border: 3px solid transparent !important;
+  display: flex; flex-direction: column; align-items: center; gap: 6px; box-sizing: border-box;
 }
-.card:hover { background: #3b4058; }
-.card canvas { width: 188px; height: 112px; border-radius: 10px; background: #aab0c8; }
-.card b { font-size: 19px; line-height: 1.2; }
-.card span { color: #c3c8dc; font-size: 14px; }
+.card:hover:not(:disabled) { background: #3b4058; }
+.card.on { border-color: #f6c945 !important; }
+.card canvas { width: 170px; height: 85px; border-radius: 10px; background: #aab0c8; }
+.card b { font-size: 17px; line-height: 1.2; }
+.card span { color: #c3c8dc; font-size: 13px; line-height: 1.35; }
 .card kbd { margin-top: auto; }
+.card.up { min-height: 132px; }
+.card.up i { display: inline-block; width: 13px; height: 13px; border-radius: 4px; margin-right: 7px; }
+.card:disabled { cursor: default; opacity: .5; }
+.card.got { opacity: 1; background: #2a5a45; }
+.go:disabled { background: #3b4058; color: #aab0c8 !important; cursor: default; }
+.gold { color: #f6c945; font-size: 19px; }
+#overlay .threat { font-size: 14px; }
 kbd { background: #15131f; border-radius: 6px; padding: 2px 8px; font: 600 14px system-ui, sans-serif; color: #f6c945; white-space: nowrap; }
 .keys { display: grid; grid-template-columns: auto auto; gap: 7px 14px; text-align: left; font-size: 15px; }
 .keys kbd { justify-self: end; }
 .stats { font-size: 17px; }
-@media (max-height: 640px) { #overlay { justify-content: flex-start; } }
+@media (max-height: 700px) { #overlay { justify-content: flex-start; } }

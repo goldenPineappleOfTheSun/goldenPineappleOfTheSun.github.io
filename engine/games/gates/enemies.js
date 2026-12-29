@@ -38,9 +38,12 @@
 
   /** Общая заготовка противника. extra — поведение конкретного вида. */
   G.makeEnemy = (type, x, feetY, extra) => {
-    const cfg = G.ENEMIES[type], look = LOOK[type];
-    const armored = !!look && Math.random() < cfg.armorChance + G.state.room * 0.04;
-    const hpK = (1 + 0.08 * Math.max(0, G.state.room - 1)) * (cfg.boss ? G.bossHp || 1 : 1);
+    // урон растёт с каждой покупкой в лавке
+    const st = G.state, cfg = { ...G.ENEMIES[type] }, dmgK = 1 + G.THREAT.dmg * st.threat;
+    for (const key in cfg) if (/dmg$/i.test(key)) cfg[key] = Math.round(cfg[key] * dmgK);
+    const look = LOOK[type];
+    const armored = !!look && Math.random() < cfg.armorChance + G.state.room * 0.03;
+    const hpK = (1 + 0.05 * Math.max(0, st.room - 1)) * (1 + G.THREAT.hp * st.threat) * (cfg.boss ? G.bossHp || 1 : 1);
     const e = G.game.add(Object.assign({
       sprite: look ? look[armored ? 0 : 1] : cfg.sprite, x, y: 0, z: 1 + Math.random() * 0.5, scale: cfg.scale, flip: true,
       tags: ['enemy', type], type, cfg, hp: cfg.hp * hpK, maxHp: cfg.hp * hpK, armor: armored ? cfg.armor : 0,
@@ -59,7 +62,7 @@
         this.alertT -= dt;
         dt *= k;
         this.cd -= dt; this.jumpCd -= dt; this.stun -= dt;
-        if (this.stun > 0) { this.vx *= 0.88; return; }
+        if (this.stun > 0) { this.guard = false; this.vx *= 0.88; return; }
         const p = G.player;
         if (!this.awake) {
           if (Math.abs(p.x - this.x) < 11 && Math.abs(p.y - this.y) < 5.5 && !p.ko) this.wake();
@@ -100,6 +103,11 @@
         this.vx = v;
         if (dir) this.flip = dir < 0;
         const wall = this.contacts.some((c) => Math.abs(c.nx) > 0.7 && Math.sign(c.nx) === dir);
+        const hole = G.room.hole; // обвалившийся пол перепрыгиваем
+        if (hole && dir && this.grounded && this.y > -1.5 && this.jumpCd <= 0) {
+          const edge = (dir > 0 ? hole.x0 : hole.x1) - this.x;
+          if (edge * dir > -0.2 && edge * dir < 0.5) { this.vy = -cfg.jump; this.jumpCd = 0.6; return; }
+        }
         if (this.grounded && this.jumpCd <= 0) {
           const dy = p.y - this.y;
           const up = dy < -1.4 && Math.abs(p.x - this.x) < 4.5 && G.platforms.some((q) => Math.abs(q.x - this.x) < q.bw / 2 + 1.2 && q.y < this.y && q.y > this.y - 3.4);
@@ -133,8 +141,10 @@
         if (this.frozen > 0) { c.destroy(); G.debris(this.x, this.y, this.bw, this.bh, ['sky', 'white'], 10, this.x - d); }
         G.burst(this.x, this.y, 14, this.blood || 'red', 7);
         G.sound.play('die');
-        if (cfg.boss) { for (let i = 0; i < 5; i++) G.dropLoot(this.x + rnd(-1, 1), this.y, true); G.shake(0.5); }
-        else if (Math.random() < cfg.drop) G.dropLoot(this.x, this.y);
+        if (!this.raised) G.dropGold(this.x, this.y, cfg.boss ? G.GOLD.boss : G.GOLD.mob);
+        if (type === 'skeleton') G.bones.push({ x: this.x, feet: this.y + this.bh / 2 });
+        if (cfg.boss) { for (let i = 0; i < 3; i++) G.dropLoot(this.x + rnd(-1, 1), this.y, true); G.shake(0.5); }
+        else if (!this.raised && Math.random() < cfg.drop) G.dropLoot(this.x, this.y);
         this.destroy();
       },
 
@@ -153,11 +163,11 @@
   };
 
   /** Удар в прямоугольнике перед собой. */
-  G.foeHit = (e, reach, height, dmg) => {
+  G.foeHit = (e, reach, height, dmg, extra) => {
     const d = e.flip ? -1 : 1, p = G.player;
     if (p.ko || !G.overlap(p, e.x + (d * (reach + e.bw / 2)) / 2, e.y, reach + e.bw / 2, height)) return false;
     if (!G.clearLine(e.x, e.y - 0.3, p.x, p.y - 0.3)) return false;
-    p.damage(dmg, e.x, 'melee');
+    p.damage(dmg, e.x, 'melee', extra);
     return true;
   };
 
@@ -228,6 +238,46 @@
     },
   };
 
-  G.FOES = { goblin, orc, elf };
+  // Скелет: спереди закрыт щитом. Открыт во время удара, со спины, после взрыва
+  // или когда щит «перебит» — принял guardHp урона. Разворачивается с задержкой.
+  const skeleton = {
+    blood: '#e8e2cf', face: -1, turnT: 0, broken: 0, taken: 0,
+    think(dt, k, p) {
+      this.broken -= dt;
+      this.taken = Math.max(0, this.taken - 12 * dt);
+      this.guard = !this.attacking && this.broken <= 0;
+      if (this.attacking) { this.vx *= 0.8; return; }
+      if (this.sprite.animName === 'rise' && !this.sprite.finished) { this.vx = 0; this.guard = false; return; }
+      const dx = p.x - this.x, ax = Math.abs(dx), want = Math.sign(dx) || 1;
+      this.turnT = want === this.face ? 0 : this.turnT + dt;
+      if (this.turnT > 0.45) { this.face = want; this.turnT = 0; }
+      if (ax < 1.45 && Math.abs(p.y - this.y) < 1.2 && this.cd <= 0 && want === this.face) { this.cd = rnd(1.2, 1.9); this.guard = false; this.strike(); return; }
+      this.go(ax > 1.1 && this.broken <= 0 ? want : 0, dt, k);
+      this.flip = this.face < 0;
+    },
+    onBlock(dmg) {
+      this.taken += dmg;
+      if (this.taken < this.cfg.guardHp) return;
+      this.taken = 0; this.broken = 1.4; this.guard = false; this.attacking = false;
+      this.play('hurt', { restart: true });
+      G.popup(this.x, this.y - 0.9, 'Щит сбит', 'yellow');
+    },
+    onBlast() { this.broken = 2; this.guard = false; },
+    onAnimEvent(n) { if (n === 'hit' && !this.ko) { G.sound.play('swing'); G.foeHit(this, 1.15, 1.3, this.cfg.dmg); } },
+  };
+
+  // Зомби: медленный и живучий, любой удар отравляет на 10 секунд
+  const zombie = {
+    blood: '#a6e05a',
+    think(dt, k, p) {
+      if (this.attacking) { this.vx *= 0.85; return; }
+      const dx = p.x - this.x, ax = Math.abs(dx);
+      if (ax < 1.3 && Math.abs(p.y - this.y) < 1.2 && this.cd <= 0) { this.cd = rnd(1.1, 1.6); return this.strike(); }
+      this.go(ax > 0.9 ? Math.sign(dx) : 0, dt, k);
+    },
+    onAnimEvent(n) { if (n === 'hit' && !this.ko) { G.sound.play('swing'); this.vx = (this.flip ? -1 : 1) * 4; G.foeHit(this, 1.15, 1.4, this.cfg.dmg, { poison: true }); } },
+  };
+
+  G.FOES = { goblin, orc, elf, skeleton, zombie };
   G.spawnFoe = (type, x, h) => G.makeEnemy(type, x, -h, G.FOES[type]);
 })(window.G);
